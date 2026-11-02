@@ -1207,16 +1207,6 @@ void RenderSystem::RenderShadowPass(UINT frameIndex) {
     commandList->RSSetViewports(1, &m_ShadowViewport);
     commandList->RSSetScissorRects(1, &m_ShadowScissorRect);
 
-    // Shadow map을 DEPTH_WRITE 상태로
-    /*auto& commandContext =
-        m_RendererCore->GetCommandContext();
-
-    commandContext.TransitionResource(
-        m_ShadowMap,
-        D3D12_RESOURCE_STATE_DEPTH_WRITE);
-
-    commandContext.FlushResourceBarriers();*/
-
     // 깊이만 클리어
     commandList->ClearDepthStencilView(m_ShadowDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
     commandList->OMSetRenderTargets(0, nullptr, FALSE, &m_ShadowDsv);
@@ -1239,7 +1229,6 @@ void RenderSystem::RenderShadowPass(UINT frameIndex) {
 
 void RenderSystem::RenderGBufferPass(UINT frameIndex) {
     auto commandList = m_RendererCore->GetCommandList();
-    auto device = m_RendererCore->GetDevice();
 
     // ShadowPass에서 바뀐 뷰포트/시저를 메인 화면 기준으로 복원
     D3D12_VIEWPORT mainViewport = {};
@@ -1258,27 +1247,6 @@ void RenderSystem::RenderGBufferPass(UINT frameIndex) {
 
     commandList->RSSetViewports(1, &mainViewport);
     commandList->RSSetScissorRects(1, &mainScissor);
-
-    /*auto& commandContext =
-        m_RendererCore->GetCommandContext();
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferPositionTexture(),
-        D3D12_RESOURCE_STATE_RENDER_TARGET);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferNormalTexture(),
-        D3D12_RESOURCE_STATE_RENDER_TARGET);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferAlbedoTexture(),
-        D3D12_RESOURCE_STATE_RENDER_TARGET);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferMaterialTexture(),
-        D3D12_RESOURCE_STATE_RENDER_TARGET);
-
-    commandContext.FlushResourceBarriers();*/
 
     // Set G-Buffer render targets
     D3D12_CPU_DESCRIPTOR_HANDLE gbufferRTVs[4] = {
@@ -1316,36 +1284,6 @@ void RenderSystem::RenderGBufferPass(UINT frameIndex) {
 
 void RenderSystem::RenderLightingPass(UINT frameIndex) {
     auto commandList = m_RendererCore->GetCommandList();
-
-    // 리소스 상태 전이
-    /*auto& commandContext =
-        m_RendererCore->GetCommandContext();
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferPositionTexture(),
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferNormalTexture(),
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferAlbedoTexture(),
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferMaterialTexture(),
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetSSGIFilteredTexture(),
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_ShadowMap,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-
-    commandContext.FlushResourceBarriers();*/
 
     // Get back buffer resource (we need to access it through RendererCore)
     // For now, we'll get it from the RTV heap - but we need the actual resource
@@ -1407,32 +1345,6 @@ void RenderSystem::ToggleRenderMode() {
 void RenderSystem::RenderSSGIPass(UINT frameIndex) {
     auto commandList = m_RendererCore->GetCommandList();
 
-    // G-Buffer Resource Transition
-   /* auto& commandContext =
-        m_RendererCore->GetCommandContext();
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferPositionTexture(),
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferNormalTexture(),
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferAlbedoTexture(),
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetGBufferMaterialTexture(),
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetSSGIRawTexture(),
-        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-
-    commandContext.FlushResourceBarriers();*/
-
     // Set pipeline state
     commandList->SetPipelineState(m_SSGIPipelineState.Get());
     commandList->SetComputeRootSignature(m_SSGIRootSignature.Get());
@@ -1472,24 +1384,6 @@ void RenderSystem::RenderSSGIPass(UINT frameIndex) {
 
 void RenderSystem::RenderSSGIDenoisePass(UINT frameIndex) {
     auto commandList = m_RendererCore->GetCommandList();
-    auto device = m_RendererCore->GetDevice();
-
-    /*auto& commandContext =
-        m_RendererCore->GetCommandContext();
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetSSGIRawTexture(),
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetSSGIFilteredTexture(),
-        D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetSSGIPreviousTexture(),
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-
-    commandContext.FlushResourceBarriers();*/
 
     // Set pipeline state
     commandList->SetPipelineState(m_SSGIDenoisePipelineState.Get());
@@ -1558,19 +1452,6 @@ void RenderSystem::RenderSSGIDenoisePass(UINT frameIndex) {
 void RenderSystem::CopySSGIToPrevious(UINT frameIndex) {
     auto commandList =
         m_RendererCore->GetCommandList();
-
-    auto& commandContext =
-        m_RendererCore->GetCommandContext();
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetSSGIFilteredTexture(),
-        D3D12_RESOURCE_STATE_COPY_SOURCE);
-
-    commandContext.TransitionResource(
-        m_RendererCore->GetSSGIPreviousTexture(),
-        D3D12_RESOURCE_STATE_COPY_DEST);
-
-    commandContext.FlushResourceBarriers();
 
     commandList->CopyResource(
         m_RendererCore->GetSSGIPrevious(),
