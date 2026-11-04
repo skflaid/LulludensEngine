@@ -433,6 +433,16 @@ void RenderSystem::CreateGBufferPipelineState() {
     rootParameters[5].DescriptorTable.pDescriptorRanges = srvTableNormal;
     rootParameters[5].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
+    // Shadow pass selects one directional light per array slice.
+    D3D12_ROOT_PARAMETER shadowLightParameter = {};
+    shadowLightParameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    shadowLightParameter.Constants.ShaderRegister = 4;
+    shadowLightParameter.Constants.Num32BitValues = 1;
+    shadowLightParameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_VERTEX;
+    D3D12_ROOT_PARAMETER allRootParameters[7] = {};
+    for (UINT i = 0; i < 6; ++i) allRootParameters[i] = rootParameters[i];
+    allRootParameters[6] = shadowLightParameter;
+
     // 샘플러 설정
     D3D12_STATIC_SAMPLER_DESC samplerDesc = {};
     samplerDesc.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
@@ -450,8 +460,8 @@ void RenderSystem::CreateGBufferPipelineState() {
     samplerDesc.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
-    rootDesc.NumParameters = _countof(rootParameters);
-    rootDesc.pParameters = rootParameters;
+    rootDesc.NumParameters = _countof(allRootParameters);
+    rootDesc.pParameters = allRootParameters;
     rootDesc.NumStaticSamplers = 1;
     rootDesc.pStaticSamplers = &samplerDesc;
     rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
@@ -868,7 +878,7 @@ void RenderSystem::CreateShadowResources() {
     texDesc.Alignment = 0;
     texDesc.Width = m_ShadowMapSize;
     texDesc.Height = m_ShadowMapSize;
-    texDesc.DepthOrArraySize = 1;
+    texDesc.DepthOrArraySize = 4;
     texDesc.MipLevels = 1;
     texDesc.Format = DXGI_FORMAT_R24G8_TYPELESS;
     texDesc.SampleDesc.Count = 1;
@@ -902,22 +912,28 @@ void RenderSystem::CreateShadowResources() {
         std::move(shadowResource),
         D3D12_RESOURCE_STATE_GENERIC_READ);
 
-    // DSV heap 1개짜리
+    // One DSV per directional-light slice.
     D3D12_DESCRIPTOR_HEAP_DESC dsvDesc = {};
     dsvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
-    dsvDesc.NumDescriptors = 1;
+    dsvDesc.NumDescriptors = 4;
     dsvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     ThrowIfFailed(device->CreateDescriptorHeap(&dsvDesc, IID_PPV_ARGS(&m_ShadowDsvHeap)));
 
-    m_ShadowDsv = m_ShadowDsvHeap->GetCPUDescriptorHandleForHeapStart();
+    const auto firstDsv = m_ShadowDsvHeap->GetCPUDescriptorHandleForHeapStart();
+    const UINT dsvStep = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_DSV);
 
     D3D12_DEPTH_STENCIL_VIEW_DESC dsvView = {};
     dsvView.Format = DXGI_FORMAT_D24_UNORM_S8_UINT;
-    dsvView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    dsvView.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2DARRAY;
     dsvView.Flags = D3D12_DSV_FLAG_NONE;
-    dsvView.Texture2D.MipSlice = 0;
-
-    device->CreateDepthStencilView(m_ShadowMap.Get(), &dsvView, m_ShadowDsv);
+    dsvView.Texture2DArray.MipSlice = 0;
+    dsvView.Texture2DArray.ArraySize = 1;
+    for (UINT i = 0; i < 4; ++i) {
+        m_ShadowDsv[i] = firstDsv;
+        m_ShadowDsv[i].ptr += i * dsvStep;
+        dsvView.Texture2DArray.FirstArraySlice = i;
+        device->CreateDepthStencilView(m_ShadowMap.Get(), &dsvView, m_ShadowDsv[i]);
+    }
 
     // Shadow viewport / scissor
     m_ShadowViewport.TopLeftX = 0.0f;
@@ -938,11 +954,13 @@ void RenderSystem::CreateShadowResources() {
     // ShadowMap SRV: DSV는 D24_UNORM_S8_UINT, SRV는 R24_UNORM_X8_TYPELESS 로 만들어야 함.
     D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc = {};
     srvDesc.Format = DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
-    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srvDesc.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
     srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    srvDesc.Texture2D.MostDetailedMip = 0;
-    srvDesc.Texture2D.MipLevels = 1;
-    srvDesc.Texture2D.ResourceMinLODClamp = 0.0f;
+    srvDesc.Texture2DArray.MostDetailedMip = 0;
+    srvDesc.Texture2DArray.MipLevels = 1;
+    srvDesc.Texture2DArray.FirstArraySlice = 0;
+    srvDesc.Texture2DArray.ArraySize = 4;
+    srvDesc.Texture2DArray.ResourceMinLODClamp = 0.0f;
 
     // GBuffer SRV heap의 t5 자리에 생성 (Position=t0, Normal=t1, Albedo=t2, Material=t3, SSGI=t4, Shadow=t5)
     auto shadowSrvHandle = m_RendererCore->GetGBufferSRVHandle(5);
@@ -1207,20 +1225,21 @@ void RenderSystem::RenderShadowPass(UINT frameIndex) {
     commandList->RSSetViewports(1, &m_ShadowViewport);
     commandList->RSSetScissorRects(1, &m_ShadowScissorRect);
 
-    // 깊이만 클리어
-    commandList->ClearDepthStencilView(m_ShadowDsv, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
-    commandList->OMSetRenderTargets(0, nullptr, FALSE, &m_ShadowDsv);
-
     commandList->SetPipelineState(m_ShadowPipelineState.Get());
     commandList->SetGraphicsRootSignature(m_GBufferRootSignature.Get());
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
-    int objectIndex = 0;
-    for (Entity* entity : m_RenderableEntities) {
-        if (entity && entity->IsActive()) {
-            // Object/Material/Pass CBV 셋업 + draw
-            RenderEntity(entity, frameIndex, objectIndex);
-            ++objectIndex;
+    for (UINT lightIndex = 0; lightIndex < 4; ++lightIndex) {
+        commandList->ClearDepthStencilView(m_ShadowDsv[lightIndex], D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
+        commandList->OMSetRenderTargets(0, nullptr, FALSE, &m_ShadowDsv[lightIndex]);
+        commandList->SetGraphicsRoot32BitConstant(6, lightIndex, 0);
+
+        int objectIndex = 0;
+        for (Entity* entity : m_RenderableEntities) {
+            if (entity && entity->IsActive()) {
+                RenderEntity(entity, frameIndex, objectIndex);
+                ++objectIndex;
+            }
         }
     }
 
@@ -1485,61 +1504,79 @@ void RenderSystem::UpdatePassConstants(UINT frameIndex) {
     XMStoreFloat4x4(&passConstants.gViewProj, XMMatrixTranspose(VP));
     XMStoreFloat4x4(&passConstants.gInvViewProj, XMMatrixTranspose(XMMatrixInverse(nullptr, VP)));
     
-    // === 여기부터 라이트 기준 Shadow 행렬 계산 ===
-    // 1) 방향광 0번의 방향 사용
-    XMVECTOR lightDir = XMVector3Normalize(
-        XMLoadFloat3(&passConstants.gLights[0].Direction)
-    );
+    // 기본 방향광 4개 설정 (셰이더가 NUM_DIR_LIGHTS=4을 기대함)
+    // 첫 번째 라이트: 위에서 아래로
+    passConstants.gLights[0].Strength = XMFLOAT3(0.9f, 0.9f, 0.9f);
+    passConstants.gLights[0].Direction = XMFLOAT3(0.408f, -0.816f, 0.408f);
+    passConstants.gLights[0].FalloffStart = 1.0f;
+    passConstants.gLights[0].FalloffEnd = 1000.0f;
+    passConstants.gLights[0].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
+    passConstants.gLights[0].SpotPower = 1.0f;
 
-    // 혹시 0벡터면 기본 방향 사용
-    if (XMVector3Less(XMVector3LengthSq(lightDir), XMVectorReplicate(0.001f)))
-    {
-        lightDir = XMVectorSet(0.577f, -0.577f, 0.577f, 0.0f);
+    // 두 번째 라이트: 약간의 보조광
+    passConstants.gLights[1].Strength = XMFLOAT3(0.3f, 0.3f, 0.3f);
+    passConstants.gLights[1].Direction = XMFLOAT3(-0.5f, -0.5f, -0.5f);
+    passConstants.gLights[1].FalloffStart = 1.0f;
+    passConstants.gLights[1].FalloffEnd = 10.0f;
+    passConstants.gLights[1].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
+    passConstants.gLights[1].SpotPower = 64.0f;
+
+    // 세 번째 라이트: 약간의 보조광
+    passConstants.gLights[2].Strength = XMFLOAT3(0.2f, 0.2f, 0.2f);
+    passConstants.gLights[2].Direction = XMFLOAT3(0.5f, -0.5f, 0.5f);
+    passConstants.gLights[2].FalloffStart = 1.0f;
+    passConstants.gLights[2].FalloffEnd = 10.0f;
+    passConstants.gLights[2].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
+    passConstants.gLights[2].SpotPower = 64.0f;
+
+    // 네 번째 라이트: Z방향 뒤에서 오는 라이트
+    passConstants.gLights[3].Strength = XMFLOAT3(0.4f, 0.4f, 0.4f);
+    passConstants.gLights[3].Direction = XMFLOAT3(0.0f, 0.0f, -1.0f);
+    passConstants.gLights[3].FalloffStart = 1.0f;
+    passConstants.gLights[3].FalloffEnd = 1000.0f;
+    passConstants.gLights[3].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
+    passConstants.gLights[3].SpotPower = 1.0f;
+
+    // 나머지 라이트는 0으로 초기화
+    for (int i = 4; i < 16; ++i) {
+        passConstants.gLights[i].Strength = XMFLOAT3(0.0f, 0.0f, 0.0f);
+        passConstants.gLights[i].Direction = XMFLOAT3(0.0f, 0.0f, 0.0f);
+        passConstants.gLights[i].FalloffStart = 0.0f;
+        passConstants.gLights[i].FalloffEnd = 0.0f;
+        passConstants.gLights[i].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
+        passConstants.gLights[i].SpotPower = 0.0f;
     }
 
-    // 2) 섀도우가 비출 타겟 위치 (일단 월드 원점 근처로)
-    XMVECTOR targetPos = XMVectorZero();
-
-    // 라이트 위치 = 타겟 - dir * distance
-    const float lightDist = 50.0f; // 씬 규모 보고 적당히 조절
-    XMVECTOR lightPos = XMVectorMultiplyAdd(
-        XMVectorReplicate(-lightDist),
-        lightDir,
-        targetPos
-    );
-
-    XMVECTOR up = XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
-
-    XMMATRIX lightView = XMMatrixLookAtLH(lightPos, targetPos, up);
-
-    // 3) 직교 프로젝션 (섀도우 범위)
-    float l = -50.0f, r = 50.0f;
-    float b = -50.0f, t = 50.0f;
-    float n = 1.0f, f = 150.0f;
-    XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(l, r, b, t, n, f);
-
-    XMMATRIX lightViewProj = lightView * lightProj;
-
-    XMStoreFloat4x4(&passConstants.gShadowView, XMMatrixTranspose(lightView));
-    XMStoreFloat4x4(&passConstants.gShadowProj, XMMatrixTranspose(lightProj));
-    XMStoreFloat4x4(&passConstants.gShadowViewProj, XMMatrixTranspose(lightViewProj));
-
-    // 4) NDC(-1~1) → 텍스처(0~1) 변환 행렬
+    // Each directional light needs its own light-space transform.
     XMMATRIX T(
         0.5f, 0.0f, 0.0f, 0.0f,
         0.0f, -0.5f, 0.0f, 0.0f,
         0.0f, 0.0f, 1.0f, 0.0f,
         0.5f, 0.5f, 0.0f, 1.0f
     );
-
-    XMMATRIX shadowTransform = lightViewProj * T;
-    XMStoreFloat4x4(&passConstants.gShadowTransform,
-        XMMatrixTranspose(shadowTransform));
+    const XMVECTOR targetPos = XMVectorZero();
+    const XMMATRIX lightProj = XMMatrixOrthographicOffCenterLH(-50.0f, 50.0f, -50.0f, 50.0f, 1.0f, 150.0f);
+    for (UINT i = 0; i < 4; ++i) {
+        XMVECTOR lightDir = XMVector3Normalize(XMLoadFloat3(&passConstants.gLights[i].Direction));
+        const XMVECTOR lightPos = XMVectorMultiplyAdd(XMVectorReplicate(-50.0f), lightDir, targetPos);
+        const float upDot = std::abs(XMVectorGetX(XMVector3Dot(lightDir, XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f))));
+        const XMVECTOR up = upDot > 0.99f ? XMVectorSet(0.0f, 0.0f, 1.0f, 0.0f) : XMVectorSet(0.0f, 1.0f, 0.0f, 0.0f);
+        const XMMATRIX lightView = XMMatrixLookAtLH(lightPos, targetPos, up);
+        const XMMATRIX lightViewProj = lightView * lightProj;
+        XMStoreFloat4x4(&passConstants.gShadowViewProjByLight[i], XMMatrixTranspose(lightViewProj));
+        XMStoreFloat4x4(&passConstants.gShadowTransformByLight[i], XMMatrixTranspose(lightViewProj * T));
+        if (i == 0) {
+            XMStoreFloat4x4(&passConstants.gShadowView, XMMatrixTranspose(lightView));
+            XMStoreFloat4x4(&passConstants.gShadowProj, XMMatrixTranspose(lightProj));
+            passConstants.gShadowViewProj = passConstants.gShadowViewProjByLight[i];
+            passConstants.gShadowTransform = passConstants.gShadowTransformByLight[i];
+        }
+    }
 
     // Eye position
     XMMATRIX invV = XMMatrixInverse(nullptr, V);
     XMStoreFloat3(&passConstants.gEyePosW, invV.r[3]);
-    
+
     passConstants.gRenderTargetSize = XMFLOAT2(static_cast<float>(m_Width), static_cast<float>(m_Height));
     passConstants.gInvRenderTargetSize = XMFLOAT2(1.0f / m_Width, 1.0f / m_Height);
     passConstants.gNearZ = 0.1f;
@@ -1551,49 +1588,6 @@ void RenderSystem::UpdatePassConstants(UINT frameIndex) {
     passConstants.gEnableDenoise = m_EnableSSGIDenoise ? 1 : 0;
     passConstants.cbPerObjectPad3 = 0.0f;
     passConstants.cbPerObjectPad4 = XMFLOAT2(0.0f, 0.0f);
-    
-    // 기본 방향광 4개 설정 (셰이더가 NUM_DIR_LIGHTS=4을 기대함)
-    // 첫 번째 라이트: 위에서 아래로
-    passConstants.gLights[0].Strength = XMFLOAT3(0.9f, 0.9f, 0.9f);
-    passConstants.gLights[0].Direction = XMFLOAT3(0.0f, -1.0f, 0.0f);
-    passConstants.gLights[0].FalloffStart = 1.0f;
-    passConstants.gLights[0].FalloffEnd = 1000.0f;
-    passConstants.gLights[0].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
-    passConstants.gLights[0].SpotPower = 1.0f;
-    
-    // 두 번째 라이트: 약간의 보조광
-    passConstants.gLights[1].Strength = XMFLOAT3(0.3f, 0.3f, 0.3f);
-    passConstants.gLights[1].Direction = XMFLOAT3(-0.5f, -0.5f, -0.5f);
-    passConstants.gLights[1].FalloffStart = 1.0f;
-    passConstants.gLights[1].FalloffEnd = 10.0f;
-    passConstants.gLights[1].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
-    passConstants.gLights[1].SpotPower = 64.0f;
-    
-    // 세 번째 라이트: 약간의 보조광
-    passConstants.gLights[2].Strength = XMFLOAT3(0.2f, 0.2f, 0.2f);
-    passConstants.gLights[2].Direction = XMFLOAT3(0.5f, -0.5f, 0.5f);
-    passConstants.gLights[2].FalloffStart = 1.0f;
-    passConstants.gLights[2].FalloffEnd = 10.0f;
-    passConstants.gLights[2].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
-    passConstants.gLights[2].SpotPower = 64.0f;
-    
-    // 네 번째 라이트: Z방향 뒤에서 오는 라이트
-    passConstants.gLights[3].Strength = XMFLOAT3(0.4f, 0.4f, 0.4f);
-    passConstants.gLights[3].Direction = XMFLOAT3(0.0f, 0.0f, -1.0f);
-    passConstants.gLights[3].FalloffStart = 1.0f;
-    passConstants.gLights[3].FalloffEnd = 1000.0f;
-    passConstants.gLights[3].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
-    passConstants.gLights[3].SpotPower = 1.0f;
-    
-    // 나머지 라이트는 0으로 초기화
-    for (int i = 4; i < 16; ++i) {
-        passConstants.gLights[i].Strength = XMFLOAT3(0.0f, 0.0f, 0.0f);
-        passConstants.gLights[i].Direction = XMFLOAT3(0.0f, 0.0f, 0.0f);
-        passConstants.gLights[i].FalloffStart = 0.0f;
-        passConstants.gLights[i].FalloffEnd = 0.0f;
-        passConstants.gLights[i].Position = XMFLOAT3(0.0f, 0.0f, 0.0f);
-        passConstants.gLights[i].SpotPower = 0.0f;
-    }
 
 
 

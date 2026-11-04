@@ -1,6 +1,7 @@
 #pragma once
 #include <DirectXMath.h>
 #include <cstdint>
+#include <cstddef>
 
 using namespace DirectX;
 
@@ -72,6 +73,12 @@ struct PassConstants {
     int gEnableDenoise;
     float cbPerObjectPad3;
     XMFLOAT2 cbPerObjectPad4;
+
+    alignas(16) XMFLOAT4X4 gShadowViewProjByLight[4];
+    XMFLOAT4X4 gShadowTransformByLight[4];
 };
+
+static_assert(offsetof(PassConstants, gShadowViewProjByLight) == 1504);
+static_assert(offsetof(PassConstants, gShadowTransformByLight) == 1760);
 
 #pragma pack(pop)

@@ -43,9 +43,14 @@ cbuffer cbPass : register(b2)
 
     Light gLights[16];
     int   gRenderMode;
+    int gEnableDenoise;
     float cbPerObjectPad3;
     float2 cbPerObjectPad4;
+    float4x4 gShadowViewProjByLight[4];
+    float4x4 gShadowTransformByLight[4];
 };
+
+cbuffer cbShadowLight : register(b4) { uint gShadowLightIndex; };
 
 cbuffer cbSkinning : register(b3)
 {
@@ -100,7 +105,7 @@ VertexOut VS(VertexIn vin)
 
     float4 posW = mul(skinnedPosL, gWorld);
 
-    vout.PosH = mul(posW, gShadowViewProj);
+    vout.PosH = mul(posW, gShadowViewProjByLight[gShadowLightIndex]);
     return vout;
 }
 

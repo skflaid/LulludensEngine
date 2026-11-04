@@ -114,7 +114,7 @@ private:
     // Shadow map 리소스 + DSV
     GpuTexture m_ShadowMap;
     ComPtr<ID3D12DescriptorHeap> m_ShadowDsvHeap;
-    D3D12_CPU_DESCRIPTOR_HANDLE m_ShadowDsv = {};
+    D3D12_CPU_DESCRIPTOR_HANDLE m_ShadowDsv[4] = {};
     UINT m_ShadowMapSize = 2048;
     D3D12_VIEWPORT m_ShadowViewport = {};
     D3D12_RECT m_ShadowScissorRect = {};
@@ -124,7 +124,7 @@ private:
     XMFLOAT4X4 m_ProjMatrix;
     
     // Lighting
-    XMFLOAT4 m_AmbientLight = { 0.6f, 0.6f, 0.6f, 1.0f };
+    XMFLOAT4 m_AmbientLight = { 0.2f, 0.2f, 0.2f, 1.0f };
     float m_TotalTime = 0.0f;
     float m_DeltaTime = 1.0f / 60.0f;
     

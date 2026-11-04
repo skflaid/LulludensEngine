@@ -41,8 +41,11 @@ cbuffer cbPass : register(b0)
 
     Light gLights[MaxLights];
     int gRenderMode;  // 0: Composite, 1: Lighting, 2: SSGI, 3: Normal, 4: Depth
+    int gEnableDenoise;
     float cbPerObjectPad3;
     float2 cbPerObjectPad4;
+    float4x4 gShadowViewProjByLight[4];
+    float4x4 gShadowTransformByLight[4];
 };
 
 // G-Buffer textures
@@ -53,15 +56,15 @@ Texture2D gMaterialMap : register(t3);
 Texture2D gSSGIMap     : register(t4);
 
 // ShadowMap SRV (RendererCore에서 t5에 바인딩)
-Texture2D gShadowMap : register(t5);
+Texture2DArray gShadowMap : register(t5);
 
 SamplerState gsamPointWrap : register(s0);
 SamplerComparisonState gsamShadow : register(s1); // RootSignature에서 static sampler 추가
 
-float CalcShadowFactor(float3 posW)
+float CalcShadowFactor(float3 posW, uint lightIndex)
 {
     // world → shadow texture space
-    float4 shadowPosH = mul(float4(posW, 1.0f), gShadowTransform);
+    float4 shadowPosH = mul(float4(posW, 1.0f), gShadowTransformByLight[lightIndex]);
 
     // homogeneous divide
     shadowPosH.xyz /= shadowPosH.w;
@@ -76,8 +79,8 @@ float CalcShadowFactor(float3 posW)
     float depth = shadowPosH.z;
 
     // 간단 3x3 PCF
-    uint width, height, levels;
-    gShadowMap.GetDimensions(0, width, height, levels);
+    uint width, height, slices, levels;
+    gShadowMap.GetDimensions(0, width, height, slices, levels);
     float dx = 1.0f / (float)width;
 
     float2 offsets[9] = {
@@ -92,7 +95,7 @@ float CalcShadowFactor(float3 posW)
         {
             sum += gShadowMap.SampleCmpLevelZero(
                 gsamShadow,
-                shadowPosH.xy + offsets[i],
+                float3(shadowPosH.xy + offsets[i], lightIndex),
                 depth).r;
         }
 
@@ -147,8 +150,10 @@ float4 PS(VertexOut pin) : SV_Target
     float4 ambient = gAmbientLight * albedo;
 
     // Shadow factor
-    float shadow = CalcShadowFactor(posW);
-    float4 shadowFactor = float4(shadow, shadow, shadow, shadow);
+    float4 shadowFactor;
+    [unroll] for (uint i = 0; i < 4; ++i) {
+        shadowFactor[i] = CalcShadowFactor(posW, i);
+    }
 
     // Compute lighting
     float4 directLight = ComputeLighting(gLights, mat, posW, normalW, toEyeW, shadowFactor);

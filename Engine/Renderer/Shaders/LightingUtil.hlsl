@@ -148,7 +148,7 @@ float4 ComputeLighting(Light gLights[MaxLights], Material mat,
         for (int i = 0; i < NUM_DIR_LIGHTS; ++i)
         {
             float3 dirLit = ComputeDirectionalLight(gLights[i], mat, normal, toEye);
-            result += shadowFactor * dirLit;  // 모든 방향광에 shadow 곱하기
+            result += shadowFactor[i] * dirLit;
         }
 #endif
 
