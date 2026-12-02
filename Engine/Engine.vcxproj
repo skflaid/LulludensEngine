@@ -227,6 +227,9 @@
     <None Include="Renderer\Shaders\Lighting.hlsl">
       <FileType>Document</FileType>
     </None>
+    <None Include="Renderer\Shaders\AntiAliasing.hlsl">
+      <FileType>Document</FileType>
+    </None>
     <None Include="Renderer\Shaders\LightingUtil.hlsl">
       <FileType>Document</FileType>
     </None>

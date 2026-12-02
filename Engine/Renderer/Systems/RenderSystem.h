@@ -25,6 +25,11 @@ enum class RenderMode {
     Depth       // Linear view-space depth
 };
 
+enum class AntiAliasingMode {
+    None,
+    FXAA
+};
+
 class RenderSystem : public ISystem {
 public:
     RenderSystem(GameEngine* engine, HWND hwnd, uint32_t width, uint32_t height);
@@ -53,6 +58,8 @@ public:
     RenderMode GetRenderMode() const { return m_RenderMode; }
     void SetSSGIDenoiseEnabled(bool enabled) { m_EnableSSGIDenoise = enabled; }
     bool IsSSGIDenoiseEnabled() const { return m_EnableSSGIDenoise; }
+    void SetAntiAliasingMode(AntiAliasingMode mode) { m_AntiAliasingMode = mode; }
+    AntiAliasingMode GetAntiAliasingMode() const { return m_AntiAliasingMode; }
 
 private:
     // 
@@ -66,6 +73,7 @@ private:
 
     void RenderGBufferPass(UINT frameIndex);
     void RenderLightingPass(UINT frameIndex);
+    void RenderFinalOutputPass();
     void RenderSSGIPass(UINT frameIndex);
     void RenderSSGIDenoisePass(UINT frameIndex);
     void CopySSGIToPrevious(UINT frameIndex);
@@ -81,6 +89,7 @@ private:
 
     void CreateGBufferPipelineState();
     void CreateLightingPipelineState();
+    void CreateFinalOutputPipelineStates();
     void CreateSSGIPipelineState();
     void CreateSSGIDenoisePipelineState();
     void CreateConstantBuffer();
@@ -107,6 +116,9 @@ private:
 
     ComPtr<ID3D12RootSignature> m_LightingRootSignature;
     ComPtr<ID3D12PipelineState> m_LightingPipelineState;
+    ComPtr<ID3D12RootSignature> m_FinalOutputRootSignature;
+    ComPtr<ID3D12PipelineState> m_CopyPipelineState;
+    ComPtr<ID3D12PipelineState> m_FXAAPipelineState;
     ComPtr<ID3D12RootSignature> m_SSGIRootSignature;
     ComPtr<ID3D12PipelineState> m_SSGIPipelineState;
     ComPtr<ID3D12RootSignature> m_SSGIDenoiseRootSignature;
@@ -132,6 +144,7 @@ private:
     // Render mode
     RenderMode m_RenderMode = RenderMode::Composite;
     bool m_EnableSSGIDenoise = true;
+    AntiAliasingMode m_AntiAliasingMode = AntiAliasingMode::FXAA;
 
     // Constant buffers
     static const int FrameCount = 2;

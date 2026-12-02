@@ -14,6 +14,8 @@ enum class RenderResource
     SSGIFiltered,
     SSGIPrevious,
 
+    SceneColor,
+
     BackBuffer
 };
 

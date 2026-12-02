@@ -32,6 +32,7 @@ bool RendererCore::Initialize(HWND hwnd, uint32_t width, uint32_t height) {
         CreateRenderTargetViews();
         CreateDepthStencilBuffer();
         CreateGBuffer();
+        CreateSceneColor();
         CreateSSGIBuffer();
         CreateFence();
 
@@ -380,6 +381,54 @@ void RendererCore::CreateSSGIBuffer()
         nullptr,
         nullptr,
         getCPUHandle(9));
+}
+
+void RendererCore::CreateSceneColor()
+{
+    D3D12_DESCRIPTOR_HEAP_DESC rtvDesc = {};
+    rtvDesc.NumDescriptors = 1;
+    rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    if (FAILED(m_Device->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&m_SceneColorRTVHeap))))
+        throw std::runtime_error("Failed to create scene color RTV heap.");
+
+    D3D12_DESCRIPTOR_HEAP_DESC srvDesc = {};
+    srvDesc.NumDescriptors = 1;
+    srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    srvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(m_Device->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(&m_SceneColorSRVHeap))))
+        throw std::runtime_error("Failed to create scene color SRV heap.");
+
+    D3D12_RESOURCE_DESC textureDesc = {};
+    textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    textureDesc.Width = m_Width;
+    textureDesc.Height = m_Height;
+    textureDesc.DepthOrArraySize = 1;
+    textureDesc.MipLevels = 1;
+    textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    textureDesc.SampleDesc.Count = 1;
+    textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+    D3D12_CLEAR_VALUE clearValue = {};
+    clearValue.Format = textureDesc.Format;
+    clearValue.Color[0] = 0.2f;
+    clearValue.Color[1] = 0.2f;
+    clearValue.Color[2] = 0.2f;
+    clearValue.Color[3] = 1.0f;
+
+    D3D12_HEAP_PROPERTIES heapProps = {};
+    heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+    ComPtr<ID3D12Resource> resource;
+    if (FAILED(m_Device->CreateCommittedResource(
+        &heapProps, D3D12_HEAP_FLAG_NONE, &textureDesc,
+        D3D12_RESOURCE_STATE_RENDER_TARGET, &clearValue,
+        IID_PPV_ARGS(&resource))))
+        throw std::runtime_error("Failed to create scene color texture.");
+
+    m_SceneColor.Initialize(std::move(resource), D3D12_RESOURCE_STATE_RENDER_TARGET);
+    m_Device->CreateRenderTargetView(m_SceneColor.Get(), nullptr,
+        m_SceneColorRTVHeap->GetCPUDescriptorHandleForHeapStart());
+    m_Device->CreateShaderResourceView(m_SceneColor.Get(), nullptr,
+        m_SceneColorSRVHeap->GetCPUDescriptorHandleForHeapStart());
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE

@@ -63,6 +63,7 @@ void RenderSystem::Initialize() {
     CreateGBufferPipelineState();
     CreateShadowPipelineState();
     CreateLightingPipelineState();
+    CreateFinalOutputPipelineStates();
     CreateSSGIPipelineState();
     CreateSSGIDenoisePipelineState();
 
@@ -238,13 +239,24 @@ void RenderSystem::BuildRenderPasses()
                 RenderResourceUsage::ShaderReadPixel
             },
             {
-                RenderResource::BackBuffer,
+                RenderResource::SceneColor,
                 RenderResourceUsage::RenderTarget
             }
         },
         [this](const RenderPassContext& context)
         {
             RenderLightingPass(context.frameIndex);
+        });
+
+    addPass(
+        "Final Output",
+        {
+            { RenderResource::SceneColor, RenderResourceUsage::ShaderReadPixel },
+            { RenderResource::BackBuffer, RenderResourceUsage::RenderTarget }
+        },
+        [this](const RenderPassContext&)
+        {
+            RenderFinalOutputPass();
         });
 
     m_RenderGraph.Compile();
@@ -666,6 +678,81 @@ void RenderSystem::CreateLightingPipelineState() {
     pso.SampleDesc.Count = 1;
 
     ThrowIfFailed(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_LightingPipelineState)));
+}
+
+void RenderSystem::CreateFinalOutputPipelineStates()
+{
+    auto device = m_RendererCore->GetDevice();
+
+    D3D12_DESCRIPTOR_RANGE srvRange = {};
+    srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    srvRange.NumDescriptors = 1;
+    srvRange.BaseShaderRegister = 0;
+
+    D3D12_ROOT_PARAMETER rootParameter = {};
+    rootParameter.ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    rootParameter.DescriptorTable.NumDescriptorRanges = 1;
+    rootParameter.DescriptorTable.pDescriptorRanges = &srvRange;
+    rootParameter.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+    D3D12_STATIC_SAMPLER_DESC sampler = {};
+    sampler.Filter = D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT;
+    sampler.AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+    sampler.ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    sampler.MaxLOD = D3D12_FLOAT32_MAX;
+    sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+    D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
+    rootDesc.NumParameters = 1;
+    rootDesc.pParameters = &rootParameter;
+    rootDesc.NumStaticSamplers = 1;
+    rootDesc.pStaticSamplers = &sampler;
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+
+    ComPtr<ID3DBlob> signature, error;
+    ThrowIfFailed(D3D12SerializeRootSignature(
+        &rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, &error));
+    ThrowIfFailed(device->CreateRootSignature(
+        0, signature->GetBufferPointer(), signature->GetBufferSize(),
+        IID_PPV_ARGS(&m_FinalOutputRootSignature)));
+
+    const std::wstring shaderPath = L"Renderer/Shaders/AntiAliasing.hlsl";
+    auto vs = d3dUtil::CompileShader(shaderPath, nullptr, "VS", "vs_5_0");
+    auto copyPS = d3dUtil::CompileShader(shaderPath, nullptr, "CopyPS", "ps_5_0");
+    auto fxaaPS = d3dUtil::CompileShader(shaderPath, nullptr, "FXAAPS", "ps_5_0");
+
+    D3D12_RASTERIZER_DESC rasterizer = {};
+    rasterizer.FillMode = D3D12_FILL_MODE_SOLID;
+    rasterizer.CullMode = D3D12_CULL_MODE_NONE;
+    rasterizer.DepthClipEnable = TRUE;
+
+    D3D12_BLEND_DESC blend = {};
+    blend.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+
+    D3D12_DEPTH_STENCIL_DESC depth = {};
+    depth.DepthEnable = FALSE;
+    depth.StencilEnable = FALSE;
+
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = m_FinalOutputRootSignature.Get();
+    pso.VS = { vs->GetBufferPointer(), vs->GetBufferSize() };
+    pso.PS = { copyPS->GetBufferPointer(), copyPS->GetBufferSize() };
+    pso.RasterizerState = rasterizer;
+    pso.BlendState = blend;
+    pso.DepthStencilState = depth;
+    pso.SampleMask = UINT_MAX;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+    ThrowIfFailed(device->CreateGraphicsPipelineState(
+        &pso, IID_PPV_ARGS(&m_CopyPipelineState)));
+
+    pso.PS = { fxaaPS->GetBufferPointer(), fxaaPS->GetBufferSize() };
+    ThrowIfFailed(device->CreateGraphicsPipelineState(
+        &pso, IID_PPV_ARGS(&m_FXAAPipelineState)));
 }
 
 void RenderSystem::CreateSSGIPipelineState() {
@@ -1299,23 +1386,13 @@ void RenderSystem::RenderGBufferPass(UINT frameIndex) {
 
 void RenderSystem::RenderLightingPass(UINT frameIndex) {
     auto commandList = m_RendererCore->GetCommandList();
+    D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = m_RendererCore->GetSceneColorRTV();
 
-    // Get back buffer resource (we need to access it through RendererCore)
-    // For now, we'll get it from the RTV heap - but we need the actual resource
-    // This is a workaround - ideally RendererCore should expose GetBackBuffer()
-    // Get back buffer RTV
-    D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = m_RendererCore->GetRTVHeap()->GetCPUDescriptorHandleForHeapStart();
-    rtvHandle.ptr += m_RendererCore->GetFrameIndex() * m_RendererCore->GetRTVDescriptorSize();
-
-    // Note: Back buffer transition is handled in EndFrame
-    // For Lighting pass, we assume back buffer is already in RENDER_TARGET state
-    // If not, we need to add transition here
-
-    // Clear back buffer
+    // The final output pass samples this texture after Lighting finishes.
     const float clearColor[] = { 0.2f, 0.2f, 0.2f, 1.0f };
     commandList->ClearRenderTargetView(rtvHandle, clearColor, 0, nullptr);
 
-    // Set render target to back buffer
+    // Set render target to scene color
     commandList->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
 
     // Set pipeline state
@@ -1333,6 +1410,25 @@ void RenderSystem::RenderLightingPass(UINT frameIndex) {
     commandList->SetGraphicsRootDescriptorTable(1, srvHandle);
 
     // Draw fullscreen quad
+    commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    commandList->DrawInstanced(3, 1, 0, 0);
+}
+
+void RenderSystem::RenderFinalOutputPass()
+{
+    auto commandList = m_RendererCore->GetCommandList();
+    D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = m_RendererCore->GetRTVHeap()->GetCPUDescriptorHandleForHeapStart();
+    rtvHandle.ptr += m_RendererCore->GetFrameIndex() * m_RendererCore->GetRTVDescriptorSize();
+    commandList->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
+
+    commandList->SetPipelineState(
+        m_AntiAliasingMode == AntiAliasingMode::FXAA
+            ? m_FXAAPipelineState.Get() : m_CopyPipelineState.Get());
+    commandList->SetGraphicsRootSignature(m_FinalOutputRootSignature.Get());
+    ID3D12DescriptorHeap* heaps[] = { m_RendererCore->GetSceneColorSRVHeap() };
+    commandList->SetDescriptorHeaps(1, heaps);
+    commandList->SetGraphicsRootDescriptorTable(0,
+        heaps[0]->GetGPUDescriptorHandleForHeapStart());
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     commandList->DrawInstanced(3, 1, 0, 0);
 }
@@ -1855,6 +1951,9 @@ GpuResource* RenderSystem::ResolveResource(
 
     case RenderResource::SSGIPrevious:
         return &m_RendererCore->GetSSGIPreviousTexture();
+
+    case RenderResource::SceneColor:
+        return &m_RendererCore->GetSceneColorTexture();
 
     case RenderResource::SceneDepth:
     case RenderResource::BackBuffer:

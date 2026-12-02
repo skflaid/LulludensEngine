@@ -49,6 +49,9 @@ public:
     uint32_t GetGBufferSRVDescriptorSize() const { return m_GBufferSRVDescriptorSize; }
     D3D12_CPU_DESCRIPTOR_HANDLE GetGBufferRTVHandle(int index) const;
     D3D12_CPU_DESCRIPTOR_HANDLE GetGBufferSRVHandle(int index) const;
+    GpuTexture& GetSceneColorTexture() noexcept { return m_SceneColor; }
+    D3D12_CPU_DESCRIPTOR_HANDLE GetSceneColorRTV() const { return m_SceneColorRTVHeap->GetCPUDescriptorHandleForHeapStart(); }
+    ID3D12DescriptorHeap* GetSceneColorSRVHeap() const { return m_SceneColorSRVHeap.Get(); }
 
     GpuTexture& GetGBufferPositionTexture() noexcept
     {
@@ -125,6 +128,7 @@ private:
     void CreateRenderTargetViews();
     void CreateDepthStencilBuffer();
     void CreateGBuffer();
+    void CreateSceneColor();
     void CreateSSGIBuffer();
     void CreateFence();
 
@@ -161,6 +165,11 @@ private:
     ComPtr<ID3D12DescriptorHeap> m_GBufferSRVHeap;
     uint32_t m_GBufferRTVDescriptorSize;
     uint32_t m_GBufferSRVDescriptorSize;
+
+    // Lighting output, sampled by the final anti-aliasing pass.
+    GpuTexture m_SceneColor;
+    ComPtr<ID3D12DescriptorHeap> m_SceneColorRTVHeap;
+    ComPtr<ID3D12DescriptorHeap> m_SceneColorSRVHeap;
 
     // SSGI
     GpuTexture m_SSGIRaw;

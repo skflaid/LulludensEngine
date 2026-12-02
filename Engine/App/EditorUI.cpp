@@ -370,6 +370,24 @@ void EditorUI::DrawViewportOverlay(GameEngine* engine)
         bool enableSSGIDenoise = engine->GetRenderSystem()->IsSSGIDenoiseEnabled();
         if (ImGui::Checkbox("SSGI Denoise", &enableSSGIDenoise))
             engine->GetRenderSystem()->SetSSGIDenoiseEnabled(enableSSGIDenoise);
+
+        ImGui::TextDisabled("Anti-aliasing");
+        static constexpr const char* kAntiAliasingLabels[] = { "None", "FXAA" };
+        const int selectedAA = static_cast<int>(
+            engine->GetRenderSystem()->GetAntiAliasingMode());
+        if (ImGui::BeginListBox("##anti-aliasing", ImVec2(150.0f, 0.0f)))
+        {
+            for (int modeIndex = 0; modeIndex < IM_ARRAYSIZE(kAntiAliasingLabels); ++modeIndex)
+            {
+                const bool selected = selectedAA == modeIndex;
+                if (ImGui::Selectable(kAntiAliasingLabels[modeIndex], selected))
+                    engine->GetRenderSystem()->SetAntiAliasingMode(
+                        static_cast<AntiAliasingMode>(modeIndex));
+                if (selected)
+                    ImGui::SetItemDefaultFocus();
+            }
+            ImGui::EndListBox();
+        }
     }
 
     const ImVec2 toolbarBottomRight = ImGui::GetItemRectMax();

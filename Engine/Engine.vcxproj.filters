@@ -338,6 +338,9 @@
     <None Include="Renderer\Shaders\Lighting.hlsl">
       <Filter>소스 파일\Renderer\Shaders</Filter>
     </None>
+    <None Include="Renderer\Shaders\AntiAliasing.hlsl">
+      <Filter>소스 파일\Renderer\Shaders</Filter>
+    </None>
     <None Include="Renderer\Shaders\SSGI.hlsl">
       <Filter>소스 파일\Renderer\Shaders</Filter>
     </None>
