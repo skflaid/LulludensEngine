@@ -78,7 +78,7 @@ void RenderSystem::Initialize() {
 
 void RenderSystem::BuildRenderPasses()
 {
-    m_RenderPasses.clear();
+    m_RenderGraph.Clear();
 
     auto addPass =
         [this](
@@ -86,7 +86,7 @@ void RenderSystem::BuildRenderPasses()
             std::vector<ResourceUsage> resourceUsages,
             FunctionRenderPass::ExecuteFunction execute)
         {
-            m_RenderPasses.push_back(
+            m_RenderGraph.AddPass(
                 std::make_unique<FunctionRenderPass>(
                     std::move(name),
                     std::move(resourceUsages),
@@ -246,6 +246,8 @@ void RenderSystem::BuildRenderPasses()
         {
             RenderLightingPass(context.frameIndex);
         });
+
+    m_RenderGraph.Compile();
 }
 
 void RenderSystem::InitializeTextures() {
@@ -1175,15 +1177,9 @@ void RenderSystem::Render() {
     context.frameIndex = frameIndex;
     context.commandList = m_RendererCore->GetCommandList();
     
-    for (const auto& pass : m_RenderPasses)
-    {
-        if (!pass)
-            continue;
-
-        PreparePassResources(*pass);
-        
-        pass->Execute(context);
-    }
+    m_RenderGraph.Execute(
+        context,
+        [this](const IRenderPass& pass) { PreparePassResources(pass); });
 
     if (m_EditorUI) {
         m_EditorUI->Render(m_Engine, m_RendererCore->GetCommandList(), m_DeltaTime);

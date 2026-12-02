@@ -84,3 +84,4 @@ x86/
 DocumentLayout.json
 /PrimalEditor/obj
 /Engine/x64
+*.md

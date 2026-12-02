@@ -167,6 +167,7 @@
     <ClInclude Include="Renderer\Components\TransformAnimationComponent.h" />
     <ClInclude Include="Renderer\Components\TransformComponent.h" />
     <ClInclude Include="Renderer\Graph\RenderResourceUsage.h" />
+    <ClInclude Include="Renderer\Graph\RenderGraph.h" />
     <ClInclude Include="Renderer\Model.h" />
     <ClInclude Include="Renderer\Passes\FunctionRenderPass.h" />
     <ClInclude Include="Renderer\Passes\IRenderPass.h" />
@@ -194,6 +195,7 @@
     <ClCompile Include="Core\ModelInstantiation.cpp" />
     <ClCompile Include="Core\TextureManager.cpp" />
     <ClCompile Include="Core\InputManager.cpp" />
+    <ClCompile Include="Renderer\Graph\RenderGraph.cpp" />
     <ClCompile Include="Physics\PhysicsScheduler.cpp" />
     <ClCompile Include="Physics\PhysicsWorld.cpp" />
     <ClCompile Include="Physics\Systems\CollisionSystem.cpp" />

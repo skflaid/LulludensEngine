@@ -6,6 +6,7 @@
 #include "RenderConstants.h"
 #include "Renderer/Resources/GpuTexture.h"
 #include "Renderer/Passes/IRenderPass.h"
+#include "Renderer/Graph/RenderGraph.h"
 #include <vector>
 #include <memory>
 #include <DirectXMath.h>
@@ -96,7 +97,7 @@ private:
     uint32_t m_Height;
 
     // Render Passes
-    std::vector<std::unique_ptr<IRenderPass>> m_RenderPasses;
+    RenderGraph m_RenderGraph;
 
     // Pipeline states for Deferred Rendering
     ComPtr<ID3D12RootSignature> m_GBufferRootSignature;

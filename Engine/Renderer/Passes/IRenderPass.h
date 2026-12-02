@@ -2,6 +2,7 @@
 
 #include <d3d12.h>
 #include <string_view>
+#include <vector>
 #include "Renderer/Graph/RenderResourceUsage.h"
 
 struct RenderPassContext
