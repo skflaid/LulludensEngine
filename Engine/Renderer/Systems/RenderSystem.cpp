@@ -64,6 +64,7 @@ void RenderSystem::Initialize() {
     CreateShadowPipelineState();
     CreateLightingPipelineState();
     CreateFinalOutputPipelineStates();
+    CreateSMAAPipelineStates();
     CreateSSGIPipelineState();
     CreateSSGIDenoisePipelineState();
 
@@ -248,12 +249,36 @@ void RenderSystem::BuildRenderPasses()
             RenderLightingPass(context.frameIndex);
         });
 
+    if (m_AntiAliasingMode == AntiAliasingMode::SMAA)
+    {
+        addPass(
+            "SMAA Edge Detection",
+            {
+                { RenderResource::SceneColor, RenderResourceUsage::ShaderReadPixel },
+                { RenderResource::SMAAEdges, RenderResourceUsage::RenderTarget }
+            },
+            [this](const RenderPassContext&) { RenderSMAAEdgePass(); });
+
+        addPass(
+            "SMAA Blending Weights",
+            {
+                { RenderResource::SMAAEdges, RenderResourceUsage::ShaderReadPixel },
+                { RenderResource::SMAAWeights, RenderResourceUsage::RenderTarget }
+            },
+            [this](const RenderPassContext&) { RenderSMAAWeightPass(); });
+    }
+
+    std::vector<ResourceUsage> finalOutputResources = {
+        { RenderResource::SceneColor, RenderResourceUsage::ShaderReadPixel },
+        { RenderResource::BackBuffer, RenderResourceUsage::RenderTarget }
+    };
+    if (m_AntiAliasingMode == AntiAliasingMode::SMAA)
+        finalOutputResources.push_back(
+            { RenderResource::SMAAWeights, RenderResourceUsage::ShaderReadPixel });
+
     addPass(
         "Final Output",
-        {
-            { RenderResource::SceneColor, RenderResourceUsage::ShaderReadPixel },
-            { RenderResource::BackBuffer, RenderResourceUsage::RenderTarget }
-        },
+        std::move(finalOutputResources),
         [this](const RenderPassContext&)
         {
             RenderFinalOutputPass();
@@ -283,6 +308,7 @@ void RenderSystem::InitializeTextures() {
         OutputDebugStringA("Warning: Failed to load DDS textures from directory\n");
         #endif
     }
+    m_RendererCore->LoadSMAALookupTextures(commandList);
     
     // Command list 실행 및 대기
     commandList->Close();
@@ -753,6 +779,95 @@ void RenderSystem::CreateFinalOutputPipelineStates()
     pso.PS = { fxaaPS->GetBufferPointer(), fxaaPS->GetBufferSize() };
     ThrowIfFailed(device->CreateGraphicsPipelineState(
         &pso, IID_PPV_ARGS(&m_FXAAPipelineState)));
+}
+
+void RenderSystem::CreateSMAAPipelineStates()
+{
+    auto device = m_RendererCore->GetDevice();
+    D3D12_DESCRIPTOR_RANGE srvRange = {};
+    srvRange.RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
+    srvRange.NumDescriptors = 5;
+    srvRange.BaseShaderRegister = 0;
+
+    D3D12_ROOT_PARAMETER rootParameters[2] = {};
+    rootParameters[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
+    rootParameters[0].Constants.ShaderRegister = 0;
+    rootParameters[0].Constants.Num32BitValues = 4;
+    rootParameters[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
+    rootParameters[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
+    rootParameters[1].DescriptorTable.NumDescriptorRanges = 1;
+    rootParameters[1].DescriptorTable.pDescriptorRanges = &srvRange;
+    rootParameters[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+
+    D3D12_STATIC_SAMPLER_DESC samplers[2] = {};
+    for (UINT index = 0; index < 2; ++index)
+    {
+        samplers[index].Filter = index == 0
+            ? D3D12_FILTER_MIN_MAG_LINEAR_MIP_POINT
+            : D3D12_FILTER_MIN_MAG_MIP_POINT;
+        samplers[index].AddressU = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        samplers[index].AddressV = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        samplers[index].AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
+        samplers[index].ComparisonFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+        samplers[index].MaxLOD = D3D12_FLOAT32_MAX;
+        samplers[index].ShaderRegister = index;
+        samplers[index].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
+    }
+
+    D3D12_ROOT_SIGNATURE_DESC rootDesc = {};
+    rootDesc.NumParameters = 2;
+    rootDesc.pParameters = rootParameters;
+    rootDesc.NumStaticSamplers = 2;
+    rootDesc.pStaticSamplers = samplers;
+    rootDesc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
+    ComPtr<ID3DBlob> signature, error;
+    ThrowIfFailed(D3D12SerializeRootSignature(
+        &rootDesc, D3D_ROOT_SIGNATURE_VERSION_1, &signature, &error));
+    ThrowIfFailed(device->CreateRootSignature(
+        0, signature->GetBufferPointer(), signature->GetBufferSize(),
+        IID_PPV_ARGS(&m_SMAARootSignature)));
+
+    const std::wstring shaderPath = L"Renderer/Shaders/SMAA.hlsl";
+    auto edgeVS = d3dUtil::CompileShader(shaderPath, nullptr, "EdgeVS", "vs_5_0");
+    auto edgePS = d3dUtil::CompileShader(shaderPath, nullptr, "EdgePS", "ps_5_0");
+    auto weightVS = d3dUtil::CompileShader(shaderPath, nullptr, "WeightVS", "vs_5_0");
+    auto weightPS = d3dUtil::CompileShader(shaderPath, nullptr, "WeightPS", "ps_5_0");
+    auto blendVS = d3dUtil::CompileShader(shaderPath, nullptr, "BlendVS", "vs_5_0");
+    auto blendPS = d3dUtil::CompileShader(shaderPath, nullptr, "BlendPS", "ps_5_0");
+
+    D3D12_RASTERIZER_DESC rasterizer = {};
+    rasterizer.FillMode = D3D12_FILL_MODE_SOLID;
+    rasterizer.CullMode = D3D12_CULL_MODE_NONE;
+    rasterizer.DepthClipEnable = TRUE;
+    D3D12_BLEND_DESC blend = {};
+    blend.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    D3D12_DEPTH_STENCIL_DESC depth = {};
+
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC pso = {};
+    pso.pRootSignature = m_SMAARootSignature.Get();
+    pso.RasterizerState = rasterizer;
+    pso.BlendState = blend;
+    pso.DepthStencilState = depth;
+    pso.SampleMask = UINT_MAX;
+    pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    pso.NumRenderTargets = 1;
+    pso.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM;
+    pso.SampleDesc.Count = 1;
+
+    pso.VS = { edgeVS->GetBufferPointer(), edgeVS->GetBufferSize() };
+    pso.PS = { edgePS->GetBufferPointer(), edgePS->GetBufferSize() };
+    ThrowIfFailed(device->CreateGraphicsPipelineState(
+        &pso, IID_PPV_ARGS(&m_SMAAEdgePipelineState)));
+
+    pso.VS = { weightVS->GetBufferPointer(), weightVS->GetBufferSize() };
+    pso.PS = { weightPS->GetBufferPointer(), weightPS->GetBufferSize() };
+    ThrowIfFailed(device->CreateGraphicsPipelineState(
+        &pso, IID_PPV_ARGS(&m_SMAAWeightPipelineState)));
+
+    pso.VS = { blendVS->GetBufferPointer(), blendVS->GetBufferSize() };
+    pso.PS = { blendPS->GetBufferPointer(), blendPS->GetBufferSize() };
+    ThrowIfFailed(device->CreateGraphicsPipelineState(
+        &pso, IID_PPV_ARGS(&m_SMAABlendPipelineState)));
 }
 
 void RenderSystem::CreateSSGIPipelineState() {
@@ -1421,9 +1536,25 @@ void RenderSystem::RenderFinalOutputPass()
     rtvHandle.ptr += m_RendererCore->GetFrameIndex() * m_RendererCore->GetRTVDescriptorSize();
     commandList->OMSetRenderTargets(1, &rtvHandle, FALSE, nullptr);
 
-    commandList->SetPipelineState(
-        m_AntiAliasingMode == AntiAliasingMode::FXAA
-            ? m_FXAAPipelineState.Get() : m_CopyPipelineState.Get());
+    if (m_AntiAliasingMode == AntiAliasingMode::SMAA)
+    {
+        commandList->SetPipelineState(m_SMAABlendPipelineState.Get());
+        commandList->SetGraphicsRootSignature(m_SMAARootSignature.Get());
+        const XMFLOAT4 metrics(
+            1.0f / m_Width, 1.0f / m_Height,
+            static_cast<float>(m_Width), static_cast<float>(m_Height));
+        commandList->SetGraphicsRoot32BitConstants(0, 4, &metrics, 0);
+        ID3D12DescriptorHeap* heap = m_RendererCore->GetSMAASRVHeap();
+        commandList->SetDescriptorHeaps(1, &heap);
+        commandList->SetGraphicsRootDescriptorTable(1,
+            heap->GetGPUDescriptorHandleForHeapStart());
+        commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        commandList->DrawInstanced(3, 1, 0, 0);
+        return;
+    }
+
+    commandList->SetPipelineState(m_AntiAliasingMode == AntiAliasingMode::FXAA
+        ? m_FXAAPipelineState.Get() : m_CopyPipelineState.Get());
     commandList->SetGraphicsRootSignature(m_FinalOutputRootSignature.Get());
     ID3D12DescriptorHeap* heaps[] = { m_RendererCore->GetSceneColorSRVHeap() };
     commandList->SetDescriptorHeaps(1, heaps);
@@ -1431,6 +1562,46 @@ void RenderSystem::RenderFinalOutputPass()
         heaps[0]->GetGPUDescriptorHandleForHeapStart());
     commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     commandList->DrawInstanced(3, 1, 0, 0);
+}
+
+void RenderSystem::RenderSMAAIntermediatePass(UINT targetIndex, ID3D12PipelineState* pipeline)
+{
+    auto commandList = m_RendererCore->GetCommandList();
+    auto rtv = m_RendererCore->GetSMAARTV(targetIndex);
+    const float clearColor[4] = {};
+    commandList->ClearRenderTargetView(rtv, clearColor, 0, nullptr);
+    commandList->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
+    commandList->SetPipelineState(pipeline);
+    commandList->SetGraphicsRootSignature(m_SMAARootSignature.Get());
+    const XMFLOAT4 metrics(
+        1.0f / m_Width, 1.0f / m_Height,
+        static_cast<float>(m_Width), static_cast<float>(m_Height));
+    commandList->SetGraphicsRoot32BitConstants(0, 4, &metrics, 0);
+    ID3D12DescriptorHeap* heap = m_RendererCore->GetSMAASRVHeap();
+    commandList->SetDescriptorHeaps(1, &heap);
+    commandList->SetGraphicsRootDescriptorTable(1,
+        heap->GetGPUDescriptorHandleForHeapStart());
+    commandList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    commandList->DrawInstanced(3, 1, 0, 0);
+}
+
+void RenderSystem::RenderSMAAEdgePass()
+{
+    RenderSMAAIntermediatePass(0, m_SMAAEdgePipelineState.Get());
+}
+
+void RenderSystem::RenderSMAAWeightPass()
+{
+    RenderSMAAIntermediatePass(1, m_SMAAWeightPipelineState.Get());
+}
+
+void RenderSystem::SetAntiAliasingMode(AntiAliasingMode mode)
+{
+    if (mode == m_AntiAliasingMode)
+        return;
+    m_AntiAliasingMode = mode;
+    if (m_RendererCore)
+        BuildRenderPasses();
 }
 
 void RenderSystem::ToggleRenderMode() {
@@ -1954,6 +2125,12 @@ GpuResource* RenderSystem::ResolveResource(
 
     case RenderResource::SceneColor:
         return &m_RendererCore->GetSceneColorTexture();
+
+    case RenderResource::SMAAEdges:
+        return &m_RendererCore->GetSMAAEdgesTexture();
+
+    case RenderResource::SMAAWeights:
+        return &m_RendererCore->GetSMAAWeightsTexture();
 
     case RenderResource::SceneDepth:
     case RenderResource::BackBuffer:

@@ -1,4 +1,6 @@
 #include "RendererCore.h"
+#include "../../Common/DDSTextureLoader.h"
+#include <cstdio>
 #include <stdexcept>
 
 #pragma comment(lib, "d3d12.lib")
@@ -33,6 +35,7 @@ bool RendererCore::Initialize(HWND hwnd, uint32_t width, uint32_t height) {
         CreateDepthStencilBuffer();
         CreateGBuffer();
         CreateSceneColor();
+        CreateSMAAResources();
         CreateSSGIBuffer();
         CreateFence();
 
@@ -429,6 +432,92 @@ void RendererCore::CreateSceneColor()
         m_SceneColorRTVHeap->GetCPUDescriptorHandleForHeapStart());
     m_Device->CreateShaderResourceView(m_SceneColor.Get(), nullptr,
         m_SceneColorSRVHeap->GetCPUDescriptorHandleForHeapStart());
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE RendererCore::GetSMAARTV(UINT index) const
+{
+    auto handle = m_SMAARTVHeap->GetCPUDescriptorHandleForHeapStart();
+    handle.ptr += index * m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_RTV);
+    return handle;
+}
+
+void RendererCore::CreateSMAAResources()
+{
+    D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc = {};
+    rtvHeapDesc.NumDescriptors = 2;
+    rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    if (FAILED(m_Device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&m_SMAARTVHeap))))
+        throw std::runtime_error("Failed to create SMAA RTV heap.");
+
+    D3D12_DESCRIPTOR_HEAP_DESC srvHeapDesc = {};
+    srvHeapDesc.NumDescriptors = 5;
+    srvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
+    srvHeapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
+    if (FAILED(m_Device->CreateDescriptorHeap(&srvHeapDesc, IID_PPV_ARGS(&m_SMAASRVHeap))))
+        throw std::runtime_error("Failed to create SMAA SRV heap.");
+
+    D3D12_RESOURCE_DESC textureDesc = {};
+    textureDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+    textureDesc.Width = m_Width;
+    textureDesc.Height = m_Height;
+    textureDesc.DepthOrArraySize = 1;
+    textureDesc.MipLevels = 1;
+    textureDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    textureDesc.SampleDesc.Count = 1;
+    textureDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+
+    D3D12_CLEAR_VALUE clearValue = {};
+    clearValue.Format = textureDesc.Format;
+    D3D12_HEAP_PROPERTIES heapProps = {};
+    heapProps.Type = D3D12_HEAP_TYPE_DEFAULT;
+
+    const UINT srvIncrement = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    auto srvHandle = m_SMAASRVHeap->GetCPUDescriptorHandleForHeapStart();
+    m_Device->CreateShaderResourceView(m_SceneColor.Get(), nullptr, srvHandle);
+
+    auto createIntermediate = [&](GpuTexture& target, UINT rtvIndex, UINT srvIndex)
+    {
+        ComPtr<ID3D12Resource> resource;
+        if (FAILED(m_Device->CreateCommittedResource(
+            &heapProps, D3D12_HEAP_FLAG_NONE, &textureDesc,
+            D3D12_RESOURCE_STATE_RENDER_TARGET, &clearValue,
+            IID_PPV_ARGS(&resource))))
+            throw std::runtime_error("Failed to create SMAA intermediate texture.");
+        target.Initialize(std::move(resource), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        m_Device->CreateRenderTargetView(target.Get(), nullptr, GetSMAARTV(rtvIndex));
+        auto handle = srvHandle;
+        handle.ptr += srvIndex * srvIncrement;
+        m_Device->CreateShaderResourceView(target.Get(), nullptr, handle);
+    };
+
+    createIntermediate(m_SMAAEdges, 0, 1);
+    createIntermediate(m_SMAAWeights, 1, 4);
+}
+
+void RendererCore::LoadSMAALookupTextures(ID3D12GraphicsCommandList* commandList)
+{
+    const HRESULT areaResult = DirectX::CreateDDSTextureFromFile12(
+        m_Device.Get(), commandList, L"Renderer/Textures/SMAA/AreaTex.dds",
+        m_SMAAAreaTexture, m_SMAAAreaUpload);
+    const HRESULT searchResult = DirectX::CreateDDSTextureFromFile12(
+        m_Device.Get(), commandList, L"Renderer/Textures/SMAA/SearchTex.dds",
+        m_SMAASearchTexture, m_SMAASearchUpload);
+    if (FAILED(areaResult) || FAILED(searchResult))
+    {
+        char message[160];
+        std::snprintf(message, sizeof(message),
+            "SMAA lookup texture load failed: AreaTex.dds=0x%08X, SearchTex.dds=0x%08X\n",
+            static_cast<unsigned int>(areaResult), static_cast<unsigned int>(searchResult));
+        OutputDebugStringA(message);
+        throw std::runtime_error("Failed to load SMAA lookup textures.");
+    }
+
+    const UINT increment = m_Device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    auto handle = m_SMAASRVHeap->GetCPUDescriptorHandleForHeapStart();
+    handle.ptr += 2 * increment;
+    m_Device->CreateShaderResourceView(m_SMAAAreaTexture.Get(), nullptr, handle);
+    handle.ptr += increment;
+    m_Device->CreateShaderResourceView(m_SMAASearchTexture.Get(), nullptr, handle);
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE

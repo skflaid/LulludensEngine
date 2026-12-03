@@ -15,6 +15,8 @@ enum class RenderResource
     SSGIPrevious,
 
     SceneColor,
+    SMAAEdges,
+    SMAAWeights,
 
     BackBuffer
 };

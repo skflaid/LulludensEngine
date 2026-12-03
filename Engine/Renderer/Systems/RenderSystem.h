@@ -27,7 +27,8 @@ enum class RenderMode {
 
 enum class AntiAliasingMode {
     None,
-    FXAA
+    FXAA,
+    SMAA
 };
 
 class RenderSystem : public ISystem {
@@ -58,7 +59,7 @@ public:
     RenderMode GetRenderMode() const { return m_RenderMode; }
     void SetSSGIDenoiseEnabled(bool enabled) { m_EnableSSGIDenoise = enabled; }
     bool IsSSGIDenoiseEnabled() const { return m_EnableSSGIDenoise; }
-    void SetAntiAliasingMode(AntiAliasingMode mode) { m_AntiAliasingMode = mode; }
+    void SetAntiAliasingMode(AntiAliasingMode mode);
     AntiAliasingMode GetAntiAliasingMode() const { return m_AntiAliasingMode; }
 
 private:
@@ -74,6 +75,9 @@ private:
     void RenderGBufferPass(UINT frameIndex);
     void RenderLightingPass(UINT frameIndex);
     void RenderFinalOutputPass();
+    void RenderSMAAEdgePass();
+    void RenderSMAAWeightPass();
+    void RenderSMAAIntermediatePass(UINT targetIndex, ID3D12PipelineState* pipeline);
     void RenderSSGIPass(UINT frameIndex);
     void RenderSSGIDenoisePass(UINT frameIndex);
     void CopySSGIToPrevious(UINT frameIndex);
@@ -90,6 +94,7 @@ private:
     void CreateGBufferPipelineState();
     void CreateLightingPipelineState();
     void CreateFinalOutputPipelineStates();
+    void CreateSMAAPipelineStates();
     void CreateSSGIPipelineState();
     void CreateSSGIDenoisePipelineState();
     void CreateConstantBuffer();
@@ -119,6 +124,10 @@ private:
     ComPtr<ID3D12RootSignature> m_FinalOutputRootSignature;
     ComPtr<ID3D12PipelineState> m_CopyPipelineState;
     ComPtr<ID3D12PipelineState> m_FXAAPipelineState;
+    ComPtr<ID3D12RootSignature> m_SMAARootSignature;
+    ComPtr<ID3D12PipelineState> m_SMAAEdgePipelineState;
+    ComPtr<ID3D12PipelineState> m_SMAAWeightPipelineState;
+    ComPtr<ID3D12PipelineState> m_SMAABlendPipelineState;
     ComPtr<ID3D12RootSignature> m_SSGIRootSignature;
     ComPtr<ID3D12PipelineState> m_SSGIPipelineState;
     ComPtr<ID3D12RootSignature> m_SSGIDenoiseRootSignature;

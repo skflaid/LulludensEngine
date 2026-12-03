@@ -230,6 +230,15 @@
     <None Include="Renderer\Shaders\AntiAliasing.hlsl">
       <FileType>Document</FileType>
     </None>
+    <None Include="Renderer\Shaders\SMAA.hlsl">
+      <FileType>Document</FileType>
+    </None>
+    <None Include="Renderer\Shaders\SMAAReference.hlsl">
+      <FileType>Document</FileType>
+    </None>
+    <None Include="Renderer\Textures\SMAA\AreaTex.dds" />
+    <None Include="Renderer\Textures\SMAA\SearchTex.dds" />
+    <None Include="Renderer\Textures\SMAA\LICENSE.txt" />
     <None Include="Renderer\Shaders\LightingUtil.hlsl">
       <FileType>Document</FileType>
     </None>

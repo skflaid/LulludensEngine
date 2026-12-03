@@ -341,6 +341,15 @@
     <None Include="Renderer\Shaders\AntiAliasing.hlsl">
       <Filter>소스 파일\Renderer\Shaders</Filter>
     </None>
+    <None Include="Renderer\Shaders\SMAA.hlsl">
+      <Filter>소스 파일\Renderer\Shaders</Filter>
+    </None>
+    <None Include="Renderer\Shaders\SMAAReference.hlsl">
+      <Filter>소스 파일\Renderer\Shaders</Filter>
+    </None>
+    <None Include="Renderer\Textures\SMAA\AreaTex.dds" />
+    <None Include="Renderer\Textures\SMAA\SearchTex.dds" />
+    <None Include="Renderer\Textures\SMAA\LICENSE.txt" />
     <None Include="Renderer\Shaders\SSGI.hlsl">
       <Filter>소스 파일\Renderer\Shaders</Filter>
     </None>

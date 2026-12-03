@@ -52,6 +52,11 @@ public:
     GpuTexture& GetSceneColorTexture() noexcept { return m_SceneColor; }
     D3D12_CPU_DESCRIPTOR_HANDLE GetSceneColorRTV() const { return m_SceneColorRTVHeap->GetCPUDescriptorHandleForHeapStart(); }
     ID3D12DescriptorHeap* GetSceneColorSRVHeap() const { return m_SceneColorSRVHeap.Get(); }
+    GpuTexture& GetSMAAEdgesTexture() noexcept { return m_SMAAEdges; }
+    GpuTexture& GetSMAAWeightsTexture() noexcept { return m_SMAAWeights; }
+    D3D12_CPU_DESCRIPTOR_HANDLE GetSMAARTV(UINT index) const;
+    ID3D12DescriptorHeap* GetSMAASRVHeap() const { return m_SMAASRVHeap.Get(); }
+    void LoadSMAALookupTextures(ID3D12GraphicsCommandList* commandList);
 
     GpuTexture& GetGBufferPositionTexture() noexcept
     {
@@ -129,6 +134,7 @@ private:
     void CreateDepthStencilBuffer();
     void CreateGBuffer();
     void CreateSceneColor();
+    void CreateSMAAResources();
     void CreateSSGIBuffer();
     void CreateFence();
 
@@ -170,6 +176,15 @@ private:
     GpuTexture m_SceneColor;
     ComPtr<ID3D12DescriptorHeap> m_SceneColorRTVHeap;
     ComPtr<ID3D12DescriptorHeap> m_SceneColorSRVHeap;
+
+    GpuTexture m_SMAAEdges;
+    GpuTexture m_SMAAWeights;
+    ComPtr<ID3D12DescriptorHeap> m_SMAARTVHeap;
+    ComPtr<ID3D12DescriptorHeap> m_SMAASRVHeap;
+    ComPtr<ID3D12Resource> m_SMAAAreaTexture;
+    ComPtr<ID3D12Resource> m_SMAASearchTexture;
+    ComPtr<ID3D12Resource> m_SMAAAreaUpload;
+    ComPtr<ID3D12Resource> m_SMAASearchUpload;
 
     // SSGI
     GpuTexture m_SSGIRaw;

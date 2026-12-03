@@ -372,7 +372,7 @@ void EditorUI::DrawViewportOverlay(GameEngine* engine)
             engine->GetRenderSystem()->SetSSGIDenoiseEnabled(enableSSGIDenoise);
 
         ImGui::TextDisabled("Anti-aliasing");
-        static constexpr const char* kAntiAliasingLabels[] = { "None", "FXAA" };
+        static constexpr const char* kAntiAliasingLabels[] = { "None", "FXAA", "SMAA 1x" };
         const int selectedAA = static_cast<int>(
             engine->GetRenderSystem()->GetAntiAliasingMode());
         if (ImGui::BeginListBox("##anti-aliasing", ImVec2(150.0f, 0.0f)))
