@@ -95,18 +95,6 @@ void RenderSystem::BuildRenderPasses()
                     std::move(execute)));
         };
     
-    addPass(
-        "Shadow",
-        {
-            {
-                RenderResource::ShadowMap,
-                RenderResourceUsage::DepthWrite
-            }
-        },
-        [this](const RenderPassContext& context)
-        {
-            RenderShadowPass(context.frameIndex);
-        });
 
     addPass(
         "GBuffer",
@@ -135,6 +123,19 @@ void RenderSystem::BuildRenderPasses()
         [this](const RenderPassContext& context)
         {
             RenderGBufferPass(context.frameIndex);
+        });
+
+    addPass(
+        "Shadow",
+        {
+            {
+                RenderResource::ShadowMap,
+                RenderResourceUsage::DepthWrite
+            }
+        },
+        [this](const RenderPassContext& context)
+        {
+            RenderShadowPass(context.frameIndex);
         });
 
     addPass(
@@ -1502,6 +1503,23 @@ void RenderSystem::RenderGBufferPass(UINT frameIndex) {
 void RenderSystem::RenderLightingPass(UINT frameIndex) {
     auto commandList = m_RendererCore->GetCommandList();
     D3D12_CPU_DESCRIPTOR_HANDLE rtvHandle = m_RendererCore->GetSceneColorRTV();
+
+    const auto width = m_RendererCore->GetWidth();
+    const auto height = m_RendererCore->GetHeight();
+
+    const D3D12_VIEWPORT viewport{
+        0.0f, 0.0f,
+        static_cast<float>(width), static_cast<float>(height),
+        0.0f, 1.0f
+    };
+
+    const D3D12_RECT scissor{
+        0, 0,
+        static_cast<LONG>(width), static_cast<LONG>(height)
+    };
+
+    commandList->RSSetViewports(1, &viewport);
+    commandList->RSSetScissorRects(1, &scissor);
 
     // The final output pass samples this texture after Lighting finishes.
     const float clearColor[] = { 0.2f, 0.2f, 0.2f, 1.0f };

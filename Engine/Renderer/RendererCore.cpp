@@ -63,6 +63,7 @@ void RendererCore::CreateDevice() {
     ComPtr<ID3D12Debug> debugController;
     if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debugController)))) {
         debugController->EnableDebugLayer();
+        OutputDebugStringA("[DX12] Debug Layer enabled\n");
         dxgiFactoryFlags |= DXGI_CREATE_FACTORY_DEBUG;
     }
 #endif
